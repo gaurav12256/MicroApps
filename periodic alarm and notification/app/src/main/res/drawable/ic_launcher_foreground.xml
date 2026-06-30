@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Alarm clock face -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M54,24C38.536,24 26,36.536 26,52C26,67.464 38.536,80 54,80C69.464,80 82,67.464 82,52C82,36.536 69.464,24 54,24ZM54,74C41.85,74 32,64.15 32,52C32,39.85 41.85,30 54,30C66.15,30 76,39.85 76,52C76,64.15 66.15,74 54,74Z" />
+    <!-- Hour hand -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M54,34L54,52L64,52L64,56L50,56L50,34Z" />
+    <!-- Bell left -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M34,28L26,36L30,40L38,32Z" />
+    <!-- Bell right -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M74,28L82,36L78,40L70,32Z" />
+</vector>
