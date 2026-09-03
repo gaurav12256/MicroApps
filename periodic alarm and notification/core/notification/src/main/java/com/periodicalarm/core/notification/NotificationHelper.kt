@@ -17,8 +17,11 @@ import javax.inject.Singleton
  * Centralises all notification creation for the Periodic Alarm app.
  *
  * Two channels are used:
- *  - [AlarmConstants.CHANNEL_ID_PRE_ALARM]  – high-importance reminder shown 5 min before.
+ *  - [AlarmConstants.CHANNEL_ID_PRE_ALARM]  – high-importance reminders shown ahead of time.
  *  - [AlarmConstants.CHANNEL_ID_ALARM]      – max-importance notification shown while ringing.
+ *
+ * Every method takes a slot index as well as an alarm id, because an alarm can ring up to
+ * three times a day and each ring needs its own notification and its own "Skip it" action.
  */
 @Singleton
 class NotificationHelper @Inject constructor(
@@ -38,7 +41,7 @@ class NotificationHelper @Inject constructor(
             "Upcoming Alarms",
             NotificationManager.IMPORTANCE_HIGH,
         ).apply {
-            description = "Reminder shown 5 minutes before the alarm rings"
+            description = "Reminders shown 1 hour and 5 minutes before an alarm rings"
             enableVibration(true)
         }
 
@@ -56,48 +59,88 @@ class NotificationHelper @Inject constructor(
     }
 
     // -------------------------------------------------------------------------
-    // Pre-alarm reminder (5 minutes before) — with a "Skip today" button
+    // Reminders
     // -------------------------------------------------------------------------
 
-    fun showPreAlarmNotification(alarm: Alarm) {
-        val message = alarm.label.ifBlank { "Alarm is about to ring" }
+    /** "Alarm in 1 hour" — the early heads-up, with a Skip it action. */
+    fun showHourReminder(alarm: Alarm, slotIndex: Int) {
+        val time = alarm.ringTimes.getOrNull(slotIndex) ?: return
+        notificationManager.notify(
+            AlarmConstants.notificationId(
+                AlarmConstants.NOTIFICATION_ID_PRE_HOUR_BASE, alarm.id, slotIndex,
+            ),
+            buildReminder(
+                alarm = alarm,
+                slotIndex = slotIndex,
+                title = "Alarm in 1 hour",
+                timeText = time.toDisplay(),
+            ),
+        )
+    }
 
-        val notification = NotificationCompat.Builder(context, AlarmConstants.CHANNEL_ID_PRE_ALARM)
+    /** "Alarm in 5 minutes" — the final nudge, with a Skip it action. */
+    fun showSoonReminder(alarm: Alarm, slotIndex: Int) {
+        val time = alarm.ringTimes.getOrNull(slotIndex) ?: return
+        notificationManager.notify(
+            AlarmConstants.notificationId(
+                AlarmConstants.NOTIFICATION_ID_PRE_SOON_BASE, alarm.id, slotIndex,
+            ),
+            buildReminder(
+                alarm = alarm,
+                slotIndex = slotIndex,
+                title = "Alarm in 5 minutes",
+                timeText = time.toDisplay(),
+            ),
+        )
+    }
+
+    private fun buildReminder(
+        alarm: Alarm,
+        slotIndex: Int,
+        title: String,
+        timeText: String,
+    ): Notification {
+        val message = buildString {
+            append(timeText)
+            if (alarm.timesPerDay > 1) {
+                append("  ·  ring ${slotIndex + 1} of ${alarm.timesPerDay}")
+            }
+            if (alarm.label.isNotBlank()) {
+                append("\n")
+                append(alarm.label)
+            }
+        }
+
+        return NotificationCompat.Builder(context, AlarmConstants.CHANNEL_ID_PRE_ALARM)
             .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
-            .setContentTitle("Upcoming Alarm in 5 minutes")
-            .setContentText(message)
+            .setContentTitle(title)
+            .setContentText(alarm.label.ifBlank { timeText })
             .setStyle(NotificationCompat.BigTextStyle().bigText(message))
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setCategory(NotificationCompat.CATEGORY_REMINDER)
             .setAutoCancel(true)
             .setContentIntent(buildLaunchPendingIntent())
-            // "Skip today" — cancels the imminent ring but keeps future occurrences.
             .addAction(
                 android.R.drawable.ic_menu_close_clear_cancel,
-                "Skip today",
-                buildSkipTodayPendingIntent(alarm.id),
+                "Skip it",
+                buildSkipPendingIntent(alarm.id, slotIndex),
             )
             .build()
-
-        notificationManager.notify(
-            (AlarmConstants.NOTIFICATION_ID_PRE_ALARM_BASE + alarm.id).toInt(),
-            notification,
-        )
     }
 
     // -------------------------------------------------------------------------
-    // Alarm-firing notification (foreground service) — built from id + label only
+    // Alarm-firing notification (foreground service)
     // -------------------------------------------------------------------------
 
     /**
      * Build the foreground-service notification shown while the alarm rings.
      *
-     * Built purely from [alarmId] + [label] (no DB read) so the service can call
-     * startForeground() immediately. Includes a "Dismiss" action and a
-     * fullScreenIntent that launches [AlarmRingingActivity] over the lock screen.
+     * Built purely from ids and a label (no database read) so [AlarmService] can call
+     * startForeground() immediately.
      */
     fun buildAlarmNotification(
         alarmId: Long,
+        slotIndex: Int,
         label: String,
         dismissIntent: PendingIntent,
         fullScreenIntent: PendingIntent,
@@ -114,24 +157,52 @@ class NotificationHelper @Inject constructor(
             .setAutoCancel(false)
             .setContentIntent(fullScreenIntent)
             .setFullScreenIntent(fullScreenIntent, /* highPriority */ true)
-            .addAction(
-                android.R.drawable.ic_media_pause,
-                "Dismiss",
-                dismissIntent,
-            )
+            .addAction(android.R.drawable.ic_media_pause, "Dismiss", dismissIntent)
             .build()
+    }
+
+    /** Post the ringing notification directly (fallback if startForeground is refused). */
+    fun notifyAlarm(alarmId: Long, slotIndex: Int, notification: Notification) {
+        notificationManager.notify(
+            AlarmConstants.notificationId(
+                AlarmConstants.NOTIFICATION_ID_ALARM_BASE, alarmId, slotIndex,
+            ),
+            notification,
+        )
     }
 
     // -------------------------------------------------------------------------
     // Cancel helpers
     // -------------------------------------------------------------------------
 
-    fun cancelPreAlarmNotification(alarmId: Long) {
-        notificationManager.cancel((AlarmConstants.NOTIFICATION_ID_PRE_ALARM_BASE + alarmId).toInt())
+    fun cancelHourReminder(alarmId: Long, slotIndex: Int) {
+        notificationManager.cancel(
+            AlarmConstants.notificationId(
+                AlarmConstants.NOTIFICATION_ID_PRE_HOUR_BASE, alarmId, slotIndex,
+            )
+        )
     }
 
-    fun cancelAlarmNotification(alarmId: Long) {
-        notificationManager.cancel((AlarmConstants.NOTIFICATION_ID_ALARM_BASE + alarmId).toInt())
+    fun cancelSoonReminder(alarmId: Long, slotIndex: Int) {
+        notificationManager.cancel(
+            AlarmConstants.notificationId(
+                AlarmConstants.NOTIFICATION_ID_PRE_SOON_BASE, alarmId, slotIndex,
+            )
+        )
+    }
+
+    /** Clear both reminders for a slot. */
+    fun cancelReminders(alarmId: Long, slotIndex: Int) {
+        cancelHourReminder(alarmId, slotIndex)
+        cancelSoonReminder(alarmId, slotIndex)
+    }
+
+    fun cancelAlarmNotification(alarmId: Long, slotIndex: Int) {
+        notificationManager.cancel(
+            AlarmConstants.notificationId(
+                AlarmConstants.NOTIFICATION_ID_ALARM_BASE, alarmId, slotIndex,
+            )
+        )
     }
 
     // -------------------------------------------------------------------------
@@ -148,15 +219,16 @@ class NotificationHelper @Inject constructor(
         )
     }
 
-    /** Broadcast → AlarmReceiver → skip today's ring, keep future occurrences. */
-    private fun buildSkipTodayPendingIntent(alarmId: Long): PendingIntent {
-        val intent = Intent(AlarmConstants.ACTION_SKIP_TODAY).apply {
+    /** Broadcast → AlarmReceiver → skip this one ring, keep future occurrences. */
+    private fun buildSkipPendingIntent(alarmId: Long, slotIndex: Int): PendingIntent {
+        val intent = Intent(AlarmConstants.ACTION_SKIP_OCCURRENCE).apply {
             setPackage(context.packageName)
             putExtra(AlarmConstants.EXTRA_ALARM_ID, alarmId)
+            putExtra(AlarmConstants.EXTRA_SLOT_INDEX, slotIndex)
         }
         return PendingIntent.getBroadcast(
             context,
-            (alarmId + 4_000_000L).toInt(),
+            AlarmConstants.requestCode(alarmId, slotIndex, AlarmConstants.RC_KIND_SKIP),
             intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )

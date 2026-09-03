@@ -1,6 +1,5 @@
 package com.periodicalarm.core.alarm
 
-import android.app.KeyguardManager
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -67,6 +66,9 @@ class AlarmRingingActivity : ComponentActivity() {
     private val alarmId: Long by lazy {
         intent.getLongExtra(AlarmConstants.EXTRA_ALARM_ID, -1L)
     }
+    private val slotIndex: Int by lazy {
+        intent.getIntExtra(AlarmConstants.EXTRA_SLOT_INDEX, 0)
+    }
     private val alarmLabel: String by lazy {
         intent.getStringExtra(AlarmConstants.EXTRA_ALARM_LABEL) ?: ""
     }
@@ -81,12 +83,16 @@ class AlarmRingingActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        // Show over lock screen and turn the screen on
+        // Show over lock screen and turn the screen on.
+        // Note: we deliberately do NOT call KeyguardManager.requestDismissKeyguard() here.
+        // That method actively requests the system to unlock the device, which on a
+        // secure lock screen (PIN/pattern/password/biometric) forces the unlock prompt
+        // to appear instead of just displaying the alarm UI over the lock screen.
+        // setShowWhenLocked()/setTurnScreenOn() alone are sufficient to show this
+        // activity over the lock screen without requiring the user to unlock.
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
             setShowWhenLocked(true)
             setTurnScreenOn(true)
-            val km = getSystemService(KeyguardManager::class.java)
-            km.requestDismissKeyguard(this, null)
         } else {
             @Suppress("DEPRECATION")
             window.addFlags(
@@ -132,16 +138,27 @@ class AlarmRingingActivity : ComponentActivity() {
         val intent = Intent(AlarmConstants.ACTION_DISMISS_ALARM).apply {
             setPackage(packageName)
             putExtra(AlarmConstants.EXTRA_ALARM_ID, alarmId)
+            putExtra(AlarmConstants.EXTRA_SLOT_INDEX, slotIndex)
         }
         sendBroadcast(intent)
         finish()
     }
 
     companion object {
-        fun createIntent(context: Context, alarmId: Long, alarmLabel: String): Intent =
+        fun createIntent(
+            context: Context,
+            alarmId: Long,
+            slotIndex: Int,
+            alarmLabel: String,
+        ): Intent =
             Intent(context, AlarmRingingActivity::class.java).apply {
                 putExtra(AlarmConstants.EXTRA_ALARM_ID, alarmId)
+                putExtra(AlarmConstants.EXTRA_SLOT_INDEX, slotIndex)
                 putExtra(AlarmConstants.EXTRA_ALARM_LABEL, alarmLabel)
+                // Note: showing over the lock screen and turning the screen on are handled
+                // by setShowWhenLocked()/setTurnScreenOn() in onCreate(). There are no
+                // equivalent Intent flags — FLAG_SHOW_WHEN_LOCKED/FLAG_TURN_SCREEN_ON are
+                // WindowManager.LayoutParams flags and must not be used here.
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK or
                         Intent.FLAG_ACTIVITY_NO_USER_ACTION or
                         Intent.FLAG_ACTIVITY_NO_ANIMATION

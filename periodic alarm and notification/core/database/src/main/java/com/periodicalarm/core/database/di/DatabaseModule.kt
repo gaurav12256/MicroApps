@@ -3,6 +3,7 @@ package com.periodicalarm.core.database.di
 import android.content.Context
 import androidx.room.Room
 import com.periodicalarm.core.database.AlarmDatabase
+import com.periodicalarm.core.database.MIGRATION_2_3
 import com.periodicalarm.core.database.dao.AlarmDao
 import dagger.Module
 import dagger.Provides
@@ -23,9 +24,11 @@ object DatabaseModule {
             AlarmDatabase::class.java,
             "alarm_database",
         )
-            // Schema changed in v2 (added gap_days, start_date_epoch_day).
-            // Destructive migration is acceptable here — no production data exists yet.
-            .fallbackToDestructiveMigration()
+            // v3 added multiple ring times per alarm. A real migration preserves the
+            // alarms of users already running a released build; the destructive fallback
+            // only covers downgrades or a corrupt file.
+            .addMigrations(MIGRATION_2_3)
+            .fallbackToDestructiveMigrationOnDowngrade()
             .build()
 
     @Provides

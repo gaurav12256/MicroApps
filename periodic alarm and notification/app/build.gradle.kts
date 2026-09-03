@@ -30,6 +30,9 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
+            // Sign release builds with the debug key so the APK can be
+            // installed directly (personal/sideload distribution).
+            signingConfig = signingConfigs.getByName("debug")
         }
     }
 

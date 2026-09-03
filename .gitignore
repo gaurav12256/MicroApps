@@ -32,3 +32,25 @@ output.json
 *.log
 .DS_Store
 Thumbs.db
+
+# .NET / Lodacity
+bin/
+obj/
+publish/
+publish-single/
+out/
+*.user
+*.suo
+*.userosscache
+*.vspscc
+*.vssscc
+.vs/
+*.pdb
+*.cache
+*.binlog
+_TestResults/
+TestResults/
+
+# App binaries (use Releases)
+*.exe
+*.msix

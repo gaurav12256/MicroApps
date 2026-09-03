@@ -14,8 +14,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -38,6 +38,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.clickable
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -58,6 +59,7 @@ fun AlarmListRoute(
         onEditAlarm = onEditAlarm,
         onToggleAlarm = viewModel::toggleAlarm,
         onDeleteAlarm = viewModel::deleteAlarm,
+        onDuplicateAlarm = viewModel::duplicateAlarm,
     )
 }
 
@@ -69,6 +71,7 @@ internal fun AlarmListScreen(
     onEditAlarm: (Long) -> Unit,
     onToggleAlarm: (Alarm, Boolean) -> Unit,
     onDeleteAlarm: (Alarm) -> Unit,
+    onDuplicateAlarm: (Alarm) -> Unit,
 ) {
     Scaffold(
         topBar = {
@@ -116,9 +119,10 @@ internal fun AlarmListScreen(
                         items(uiState.alarms, key = { it.id }) { alarm ->
                             AlarmCard(
                                 alarm = alarm,
-                                onEdit = { onEditAlarm(alarm.id) },
+                                onOpen = { onEditAlarm(alarm.id) },
                                 onToggle = { enabled -> onToggleAlarm(alarm, enabled) },
                                 onDelete = { onDeleteAlarm(alarm) },
+                                onDuplicate = { onDuplicateAlarm(alarm) },
                             )
                         }
                     }
@@ -131,14 +135,17 @@ internal fun AlarmListScreen(
 @Composable
 private fun AlarmCard(
     alarm: Alarm,
-    onEdit: () -> Unit,
+    onOpen: () -> Unit,
     onToggle: (Boolean) -> Unit,
     onDelete: () -> Unit,
+    onDuplicate: () -> Unit,
 ) {
     var showDeleteConfirm by remember { mutableStateOf(false) }
 
     Card(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onOpen),
         elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
         colors = CardDefaults.cardColors(
             containerColor = if (alarm.isEnabled)
@@ -156,8 +163,11 @@ private fun AlarmCard(
             // Time & label
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = formatTime(alarm.hour, alarm.minute),
-                    style = MaterialTheme.typography.headlineSmall,
+                    text = alarm.ringTimes.joinToString("   ·   ") { it.toDisplay() },
+                    style = if (alarm.timesPerDay > 2)
+                        MaterialTheme.typography.titleMedium
+                    else
+                        MaterialTheme.typography.headlineSmall,
                     fontWeight = FontWeight.Bold,
                     color = if (alarm.isEnabled)
                         MaterialTheme.colorScheme.onSurface
@@ -165,7 +175,12 @@ private fun AlarmCard(
                         MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Text(
-                    text = gapLabel(alarm.gapDays),
+                    text = buildString {
+                        append(gapLabel(alarm.gapDays))
+                        if (alarm.timesPerDay > 1) {
+                            append("  ·  ${alarm.timesPerDay}× a day")
+                        }
+                    },
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.primary,
                 )
@@ -183,10 +198,10 @@ private fun AlarmCard(
             Spacer(modifier = Modifier.width(8.dp))
 
             // Controls
-            IconButton(onClick = onEdit) {
+            IconButton(onClick = onDuplicate) {
                 Icon(
-                    Icons.Default.Edit,
-                    contentDescription = "Edit alarm",
+                    Icons.Default.ContentCopy,
+                    contentDescription = "Duplicate alarm",
                     tint = MaterialTheme.colorScheme.primary,
                 )
             }
@@ -248,13 +263,6 @@ private fun EmptyState(modifier: Modifier = Modifier) {
 // ─────────────────────────────────────────────────────────────────────────────
 // Formatting helpers
 // ─────────────────────────────────────────────────────────────────────────────
-
-private fun formatTime(hour: Int, minute: Int): String {
-    val h = if (hour == 0 || hour == 12) 12 else hour % 12
-    val m = minute.toString().padStart(2, '0')
-    val amPm = if (hour < 12) "AM" else "PM"
-    return "$h:$m $amPm"
-}
 
 private fun gapLabel(gapDays: Int): String = when (gapDays) {
     0 -> "Every day"

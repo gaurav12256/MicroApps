@@ -37,13 +37,13 @@
         <!-- Full-screen alarm UI shown over lock screen when alarm fires -->
         <activity
             android:name="com.periodicalarm.core.alarm.AlarmRingingActivity"
-            android:exported="false"
-            android:showOnLockScreen="true"
+            android:exported="true"
+            android:showWhenLocked="true"
             android:turnScreenOn="true"
             android:launchMode="singleInstance"
             android:excludeFromRecents="true"
             android:taskAffinity=""
-            android:theme="@style/Theme.PeriodicAlarm" />
+            android:theme="@style/Theme.PeriodicAlarm.AlarmScreen" />
 
         <!-- AlarmReceiver: receives broadcast when alarm fires -->
         <receiver
@@ -51,9 +51,10 @@
             android:exported="false">
             <intent-filter>
                 <action android:name="com.periodicalarm.ACTION_ALARM_FIRE" />
-                <action android:name="com.periodicalarm.ACTION_PRE_ALARM" />
+                <action android:name="com.periodicalarm.ACTION_PRE_ALARM_HOUR" />
+                <action android:name="com.periodicalarm.ACTION_PRE_ALARM_SOON" />
                 <action android:name="com.periodicalarm.ACTION_DISMISS_ALARM" />
-                <action android:name="com.periodicalarm.ACTION_SKIP_TODAY" />
+                <action android:name="com.periodicalarm.ACTION_SKIP_OCCURRENCE" />
             </intent-filter>
         </receiver>
 

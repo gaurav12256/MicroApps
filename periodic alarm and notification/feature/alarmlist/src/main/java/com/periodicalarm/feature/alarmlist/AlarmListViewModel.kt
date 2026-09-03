@@ -52,4 +52,21 @@ class AlarmListViewModel @Inject constructor(
             repository.deleteAlarm(alarm.id)
         }
     }
+
+    /**
+     * Duplicate an alarm: inserts a copy (new id) so the user can tweak it without
+     * losing the original. The copy keeps the same schedule and enabled state, so if
+     * it's enabled it needs its own alarm triggers scheduled independently of the source.
+     */
+    fun duplicateAlarm(alarm: Alarm) {
+        viewModelScope.launch {
+            val copy = alarm.copy(id = 0L, nextAlarmTime = 0L)
+            val newId = repository.saveAlarm(copy)
+            if (copy.isEnabled) {
+                val saved = copy.copy(id = newId)
+                val nextTime = scheduler.schedule(saved)
+                repository.updateNextAlarmTime(newId, nextTime)
+            }
+        }
+    }
 }

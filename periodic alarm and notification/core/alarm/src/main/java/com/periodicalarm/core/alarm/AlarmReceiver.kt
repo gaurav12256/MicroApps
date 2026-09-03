@@ -14,17 +14,16 @@ import kotlinx.coroutines.launch
 import javax.inject.Inject
 
 /**
- * Receives broadcasted alarm intents from [AlarmScheduler] and the UI.
+ * Receives broadcasted alarm intents from [AlarmScheduler] and from notification actions.
  *
- * - [AlarmConstants.ACTION_PRE_ALARM]     → shows the 5-minute reminder notification.
- * - [AlarmConstants.ACTION_ALARM_FIRE]    → starts [AlarmService] and reschedules next.
- * - [AlarmConstants.ACTION_DISMISS_ALARM] → stops the ringing [AlarmService].
- * - [AlarmConstants.ACTION_SKIP_TODAY]    → cancels today's ring, keeps future occurrences.
+ * - [AlarmConstants.ACTION_PRE_ALARM_HOUR]   → "rings in 1 hour" reminder.
+ * - [AlarmConstants.ACTION_PRE_ALARM_SOON]   → "rings in 5 minutes" reminder.
+ * - [AlarmConstants.ACTION_ALARM_FIRE]       → starts [AlarmService], reschedules the slot.
+ * - [AlarmConstants.ACTION_DISMISS_ALARM]    → stops the ringing [AlarmService].
+ * - [AlarmConstants.ACTION_SKIP_OCCURRENCE]  → drops one upcoming ring, keeps the series.
  *
- * Because the alarms are scheduled with setAlarmClock(), this receiver is granted a
- * temporary background allow-list when an alarm fires, permitting it to start the
- * foreground [AlarmService]. We start the service SYNCHRONOUSLY and use goAsync() to
- * finish the database work (rescheduling) without dropping the broadcast early.
+ * Every intent carries an alarm id and a slot index, because an alarm may ring up to three
+ * times a day and each ring must be reminded, dismissed and skipped independently.
  */
 @AndroidEntryPoint
 class AlarmReceiver : BroadcastReceiver() {
@@ -38,36 +37,61 @@ class AlarmReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val alarmId = intent.getLongExtra(AlarmConstants.EXTRA_ALARM_ID, -1L)
         if (alarmId == -1L) return
+        val slotIndex = intent.getIntExtra(AlarmConstants.EXTRA_SLOT_INDEX, 0)
 
         when (intent.action) {
 
-            // ── 5-minute reminder ────────────────────────────────────────────
-            AlarmConstants.ACTION_PRE_ALARM -> {
+            // ── Alarm rings ──────────────────────────────────────────────────
+            AlarmConstants.ACTION_ALARM_FIRE -> {
+                // Start the foreground service SYNCHRONOUSLY — before ANY database work.
+                // On Android 12+ an app may only start a foreground service from the
+                // background while it holds the temporary exemption granted when an exact
+                // alarm is delivered. A suspending Room read first would push this call
+                // outside that window on a cold start and the alarm would never ring.
+                AlarmService.start(context, alarmId, slotIndex)
+
                 val pending = goAsync()
                 scope.launch {
                     try {
+                        // Both reminders have served their purpose now.
+                        notificationHelper.cancelReminders(alarmId, slotIndex)
+
                         val alarm = repository.getAlarm(alarmId)
-                        if (alarm != null) notificationHelper.showPreAlarmNotification(alarm)
+                        if (alarm != null && alarm.isEnabled) {
+                            val nextTime = scheduler.schedule(alarm)
+                            repository.updateNextAlarmTime(alarm.id, nextTime)
+                        }
                     } finally {
                         pending.finish()
                     }
                 }
             }
 
-            // ── Alarm fires ──────────────────────────────────────────────────
-            AlarmConstants.ACTION_ALARM_FIRE -> {
-                // Start the foreground service SYNCHRONOUSLY (inside the broadcast window).
-                // The label is read from the DB first so the notification / full-screen
-                // UI shows the reminder text. This DB read is a fast indexed lookup.
+            // ── Reminder: one hour to go ─────────────────────────────────────
+            AlarmConstants.ACTION_PRE_ALARM_HOUR -> {
                 val pending = goAsync()
                 scope.launch {
                     try {
                         val alarm = repository.getAlarm(alarmId)
-                        if (alarm != null) {
-                            AlarmService.start(context, alarm.id, alarm.label)
-                            // Reschedule the next occurrence
-                            val nextTime = scheduler.schedule(alarm)
-                            repository.updateNextAlarmTime(alarm.id, nextTime)
+                        if (alarm != null && alarm.isEnabled) {
+                            notificationHelper.showHourReminder(alarm, slotIndex)
+                        }
+                    } finally {
+                        pending.finish()
+                    }
+                }
+            }
+
+            // ── Reminder: five minutes to go ─────────────────────────────────
+            AlarmConstants.ACTION_PRE_ALARM_SOON -> {
+                val pending = goAsync()
+                scope.launch {
+                    try {
+                        val alarm = repository.getAlarm(alarmId)
+                        if (alarm != null && alarm.isEnabled) {
+                            // Replace the hour-ahead notice rather than stacking on it.
+                            notificationHelper.cancelHourReminder(alarmId, slotIndex)
+                            notificationHelper.showSoonReminder(alarm, slotIndex)
                         }
                     } finally {
                         pending.finish()
@@ -81,24 +105,24 @@ class AlarmReceiver : BroadcastReceiver() {
                 val pending = goAsync()
                 scope.launch {
                     try {
-                        notificationHelper.cancelAlarmNotification(alarmId)
+                        notificationHelper.cancelAlarmNotification(alarmId, slotIndex)
                     } finally {
                         pending.finish()
                     }
                 }
             }
 
-            // ── Skip today's ring (from the reminder) ────────────────────────
-            AlarmConstants.ACTION_SKIP_TODAY -> {
+            // ── Skip just this one upcoming ring ─────────────────────────────
+            AlarmConstants.ACTION_SKIP_OCCURRENCE -> {
                 val pending = goAsync()
                 scope.launch {
                     try {
+                        notificationHelper.cancelReminders(alarmId, slotIndex)
                         val alarm = repository.getAlarm(alarmId)
                         if (alarm != null) {
-                            val nextTime = scheduler.scheduleSkippingToday(alarm)
-                            repository.updateNextAlarmTime(alarm.id, nextTime)
+                            val nextEarliest = scheduler.skipNextOccurrence(alarm, slotIndex)
+                            repository.updateNextAlarmTime(alarm.id, nextEarliest)
                         }
-                        notificationHelper.cancelPreAlarmNotification(alarmId)
                     } finally {
                         pending.finish()
                     }

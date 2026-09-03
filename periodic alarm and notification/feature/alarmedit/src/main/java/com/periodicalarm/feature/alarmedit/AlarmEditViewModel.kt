@@ -6,6 +6,8 @@ import androidx.lifecycle.viewModelScope
 import com.periodicalarm.core.alarm.AlarmScheduler
 import com.periodicalarm.core.database.repository.AlarmRepository
 import com.periodicalarm.core.model.Alarm
+import com.periodicalarm.core.model.AlarmConstants
+import com.periodicalarm.core.model.AlarmTime
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -23,21 +25,30 @@ const val NEW_ALARM_ID = -1L
 
 data class AlarmEditUiState(
     val isLoading: Boolean = true,
-    val hour: Int = 8,
-    val minute: Int = 0,
     /**
-     * Number of days to skip between rings.
+     * One entry per ring of the day, in the order shown in the UI.
+     * Size is always between 1 and [AlarmConstants.MAX_TIMES_PER_DAY].
+     */
+    val times: List<AlarmTime> = listOf(AlarmTime(8, 0)),
+    /**
+     * Number of days to skip between ring days.
      *   0 → rings every day
      *   1 → rings every 2nd day
      *   2 → rings every 3rd day
      */
     val gapDays: Int = 0,
-    /** Start date as epoch-day. Default = today. First ring = startDate + gapDays + 1. */
+    /** Start date as epoch-day. Default = today. */
     val startDateEpochDay: Long = LocalDate.now().toEpochDay(),
     val label: String = "",
     val isEnabled: Boolean = true,
     val isSaved: Boolean = false,
-)
+) {
+    val timesPerDay: Int get() = times.size
+
+    /** True when two rings share the same time — saving would silently merge them. */
+    val hasDuplicateTimes: Boolean
+        get() = times.distinctBy { it.minutesOfDay }.size != times.size
+}
 
 @HiltViewModel
 class AlarmEditViewModel @Inject constructor(
@@ -66,8 +77,7 @@ class AlarmEditViewModel @Inject constructor(
                 _uiState.update {
                     it.copy(
                         isLoading = false,
-                        hour = alarm.hour,
-                        minute = alarm.minute,
+                        times = alarm.ringTimes,
                         gapDays = alarm.gapDays,
                         startDateEpochDay = alarm.startDateEpochDay,
                         label = alarm.label,
@@ -84,11 +94,43 @@ class AlarmEditViewModel @Inject constructor(
     // UI events
     // -------------------------------------------------------------------------
 
-    fun onHourChanged(hour: Int) =
-        _uiState.update { it.copy(hour = hour.coerceIn(0, 23)) }
+    /**
+     * Change how many times a day the alarm rings (1–3).
+     *
+     * Growing the list adds the next unused default time; shrinking drops from the end.
+     * Existing choices are always preserved.
+     */
+    fun onTimesPerDayChanged(count: Int) {
+        val target = count.coerceIn(1, AlarmConstants.MAX_TIMES_PER_DAY)
+        _uiState.update { state ->
+            val current = state.times
+            val next = when {
+                target == current.size -> current
+                target < current.size -> current.take(target)
+                else -> {
+                    val grown = current.toMutableList()
+                    while (grown.size < target) {
+                        val candidate = AlarmTime.DEFAULTS
+                            .firstOrNull { d -> grown.none { it.minutesOfDay == d.minutesOfDay } }
+                            ?: AlarmTime.ofMinutesOfDay(
+                                (grown.last().minutesOfDay + 4 * 60) % AlarmTime.MINUTES_PER_DAY
+                            )
+                        grown += candidate
+                    }
+                    grown
+                }
+            }
+            state.copy(times = next)
+        }
+    }
 
-    fun onMinuteChanged(minute: Int) =
-        _uiState.update { it.copy(minute = minute.coerceIn(0, 59)) }
+    /** Update the time of a single ring. */
+    fun onTimeChanged(index: Int, time: AlarmTime) {
+        _uiState.update { state ->
+            if (index !in state.times.indices) return@update state
+            state.copy(times = state.times.toMutableList().also { it[index] = time })
+        }
+    }
 
     /** gapDays must be >= 0. */
     fun onGapDaysChanged(days: Int) =
@@ -100,15 +142,14 @@ class AlarmEditViewModel @Inject constructor(
     fun onLabelChanged(label: String) =
         _uiState.update { it.copy(label = label) }
 
-    /** Save or update the alarm in the database, then schedule it. */
+    /** Save or update the alarm in the database, then schedule every ring. */
     fun saveAlarm() {
         viewModelScope.launch {
             val state = _uiState.value
             val alarm = Alarm(
                 id = if (alarmId == NEW_ALARM_ID) 0L else alarmId,
                 label = state.label.trim(),
-                hour = state.hour,
-                minute = state.minute,
+                times = state.times,
                 gapDays = state.gapDays,
                 startDateEpochDay = state.startDateEpochDay,
                 isEnabled = true,

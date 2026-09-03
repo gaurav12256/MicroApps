@@ -12,7 +12,7 @@ import kotlinx.coroutines.flow.Flow
 @Dao
 interface AlarmDao {
 
-    @Query("SELECT * FROM alarms ORDER BY hour ASC, minute ASC")
+    @Query("SELECT * FROM alarms ORDER BY times_of_day ASC, id ASC")
     fun observeAll(): Flow<List<AlarmEntity>>
 
     @Query("SELECT * FROM alarms WHERE id = :id")
